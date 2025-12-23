@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Số thứ tự</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    :root {
+      --header-height: 70px;
+      --label-height: 45px;
+      --container-padding: 10px;
+      --content-height: calc(100vh - var(--header-height) - var(--label-height) - var(--container-padding) * 2);
+      --row-count: 6;
+      --row-height: calc(var(--content-height) / var(--row-count));
+    }
+
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: #1a1a2e;
+      color: #fff;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .station-name {
+      width: 100%;
+      height: var(--header-height);
+      background: #2d2d5a;
+      color: #fff;
+      font-size: clamp(1.5rem, 4vw, 2.5rem);
+      font-weight: bold;
+      text-align: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      flex-shrink: 0;
+    }
+
+    .container {
+      flex: 1;
+      display: flex;
+      gap: 10px;
+      padding: var(--container-padding);
+      min-height: 0;
+    }
+
+    .column {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      border: 3px solid #4a4a8a;
+      border-radius: 15px;
+      background: rgba(45, 45, 90, 0.3);
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .column.single {
+      max-width: 100%;
+    }
+
+    .label {
+      background: #3d3d7a;
+      color: #ffd700;
+      text-align: center;
+      padding: 8px;
+      font-weight: bold;
+      text-transform: uppercase;
+      font-size: clamp(0.9rem, 2vw, 1.5rem);
+      border-bottom: 2px solid #4a4a8a;
+      flex-shrink: 0;
+      height: var(--label-height);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .numbers {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      padding: 5px;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .number-item {
+      height: var(--row-height);
+      font-size: calc(var(--row-height) * 0.85);
+      font-weight: bold;
+      color: #00ff88;
+      text-align: center;
+      text-shadow: 0 0 20px rgba(0, 255, 136, 0.5);
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .number-item.empty {
+      visibility: hidden;
+    }
+
+    /* Màn hình TV (>=1200px): hiện 2 số mỗi dòng trong mỗi cột text1/text2 */
+    @media (min-width: 1200px) {
+      .numbers {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-content: flex-start;
+      }
+      .number-item {
+        width: 50%;
+        height: var(--row-height);
+        font-size: calc(var(--row-height) * 0.75);
+      }
+    }
+
+    .status {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      font-size: 0.8rem;
+      padding: 5px 10px;
+      border-radius: 20px;
+      z-index: 100;
+    }
+
+    .status.connected { background: #00ff88; color: #000; }
+    .status.disconnected { background: #ff6b6b; color: #fff; }
+
+    .error {
+      text-align: center;
+      color: #ff6b6b;
+      font-size: 1.5rem;
+      margin: auto;
+    }
+
+    /* Màn hình nhỏ: các cột xếp dọc */
+    @media (max-width: 768px) {
+      :root {
+        --row-count: 6;
+        --content-height: calc((100vh - var(--header-height) - var(--label-height) * 2 - var(--container-padding) * 2) / 2);
+        --row-height: calc(var(--content-height) / var(--row-count));
+      }
+      .container { 
+        flex-direction: column;
+        gap: 10px;
+      }
+      .column {
+        flex: 1;
+        min-height: 0;
+      }
+      .number-item {
+        height: var(--row-height);
+        font-size: calc(var(--row-height) * 0.85);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="station-name" id="stationName"></div>
+  <div class="status disconnected" id="status">Đang kết nối...</div>
+  
+  <div class="container" id="container">
+    <div class="error" id="error"></div>
+  </div>
+
+  <script>
+    const uid = window.location.pathname.slice(1);
+    const container = document.getElementById('container');
+    const stationName = document.getElementById('stationName');
+    const statusEl = document.getElementById('status');
+    const errorEl = document.getElementById('error');
+
+    let ws = null;
+    let reconnectTimer = null;
+
+    function renderNumbers(orders) {
+      if (!orders) return '';
+      return orders.split(',').map((num, idx) => {
+        const isEmpty = num.trim() === '';
+        return `<div class="number-item ${isEmpty ? 'empty' : ''}">${num || '&nbsp;'}</div>`;
+      }).join('');
+    }
+
+    function render(data) {
+      if (!data.uid) {
+        errorEl.textContent = 'Không tìm thấy trạm';
+        return;
+      }
+
+      errorEl.textContent = '';
+      stationName.textContent = data.name || data.id;
+
+      const hasColumn2 = data.text2 || data.order2;
+      const columnClass = hasColumn2 ? '' : 'single';
+
+      let html = `
+        <div class="column ${columnClass}">
+          ${data.text1 ? `<div class="label">${data.text1}</div>` : ''}
+          <div class="numbers">${renderNumbers(data.order1)}</div>
+        </div>
+      `;
+
+      if (hasColumn2) {
+        html += `
+          <div class="column">
+            ${data.text2 ? `<div class="label">${data.text2}</div>` : ''}
+            <div class="numbers">${renderNumbers(data.order2)}</div>
+          </div>
+        `;
+      }
+
+      container.innerHTML = html;
+      
+      // Khởi động auto-scroll cho các cột có nội dung tràn
+      setTimeout(initAutoScroll, 100);
+    }
+
+    function connect() {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      
+      // Tìm station theo UID thông qua API
+      fetch(`/api/station/${uid}`)
+        .then(r => r.json())
+        .then(info => {
+          if (!info.id) {
+            errorEl.textContent = 'Không tìm thấy trạm';
+            return;
+          }
+          
+          ws = new WebSocket(`${protocol}//${location.host}/api/room/${info.id}/websocket`);
+          
+          ws.onopen = () => {
+            statusEl.textContent = '';
+            statusEl.className = '';
+          };
+
+          ws.onmessage = (e) => {
+            try {
+              const data = JSON.parse(e.data);
+              render(data);
+            } catch {}
+          };
+
+          ws.onclose = () => {
+            statusEl.textContent = 'Mất kết nối';
+            statusEl.className = 'status disconnected';
+            reconnectTimer = setTimeout(connect, 3000);
+          };
+
+          ws.onerror = () => {
+            ws.close();
+          };
+        })
+        .catch(() => {
+          errorEl.textContent = 'Lỗi kết nối';
+          reconnectTimer = setTimeout(connect, 3000);
+        });
+    }
+
+    connect();
+
+    // Auto-scroll cho các cột có nội dung tràn màn hình
+    let scrollIntervals = [];
+    
+    function initAutoScroll() {
+      // Xóa các interval cũ
+      scrollIntervals.forEach(id => clearInterval(id));
+      scrollIntervals = [];
+      
+      const numberContainers = document.querySelectorAll('.numbers');
+      
+      numberContainers.forEach(cont => {
+        const scrollHeight = cont.scrollHeight;
+        const clientHeight = cont.clientHeight;
+        
+        // Chỉ auto-scroll nếu nội dung tràn đáng kể (hơn 50px)
+        if (scrollHeight > clientHeight + 50) {
+          let direction = 1; // 1 = xuống, -1 = lên
+          let pauseCounter = 0;
+          const pauseDuration = 30; // Dừng 3 giây ở đầu/cuối (30 * 100ms)
+          const scrollSpeed = 2; // pixels mỗi lần scroll
+          
+          const intervalId = setInterval(() => {
+            if (pauseCounter > 0) {
+              pauseCounter--;
+              return;
+            }
+            
+            const maxScroll = cont.scrollHeight - cont.clientHeight;
+            const currentScroll = cont.scrollTop;
+            
+            // Đến cuối -> dừng rồi đổi hướng
+            if (direction === 1 && currentScroll >= maxScroll - 5) {
+              direction = -1;
+              pauseCounter = pauseDuration;
+              return;
+            }
+            
+            // Đến đầu -> dừng rồi đổi hướng
+            if (direction === -1 && currentScroll <= 5) {
+              direction = 1;
+              pauseCounter = pauseDuration;
+              return;
+            }
+            
+            cont.scrollTop += direction * scrollSpeed;
+          }, 100);
+          
+          scrollIntervals.push(intervalId);
+        }
+      });
+    }
+  </script>
+</body>
+</html>
