@@ -1,4 +1,4 @@
-name = "turn-station"
+name = "test"
 compatibility_date = "2024-01-01"
 
 main = "src/turn.mjs"
